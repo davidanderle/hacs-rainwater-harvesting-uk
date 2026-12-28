@@ -33,9 +33,9 @@ line updates the tank-level/mode state, e.g.:
 
     {"tanklevels":{"top":"0","bottom":"0","state":"1","r":"58","m":"21"}}
 
-"state" is the operating mode (STATE_NAMES below); "r"/"m" are still
-unconfirmed, possibly rainwater/mains fill timeout counters. A second
-message shows up once, at the end of commissioning:
+"state" is the operating mode (STATE_NAMES below); "r"/"m" count how many
+times a rainwater/mains refill was triggered (see developers.md for what is
+still open). A second message shows up once, at the end of commissioning:
 
     {"commisiondata":{"drain":"0","mains":"43","rainwater":"90"}}
 """
@@ -43,6 +43,7 @@ message shows up once, at the end of commissioning:
 from __future__ import annotations
 
 import json
+import re
 from collections import deque
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
@@ -107,7 +108,7 @@ LED_FLAGS: dict[int, str] = {
     # every run so far. Leaving them unmapped keeps the unmapped-bits
     # warning armed, which is how the open question gets settled: a normal
     # top-up or a holiday/refresh drain outside commissioning that shows
-    # either bit will be flagged with its exact value. See the README.
+    # either bit will be flagged with its exact value. See developers.md.
     0b00000001: "rain_filling",
     0b00000010: "mains_filling",
 }
@@ -231,6 +232,17 @@ POLL_FRAMES: dict[str, str] = {
 # BusFrameDecoder._process_frame's unknown-prefix handling below.
 KNOWN_PREFIXES: frozenset[str] = frozenset({"1053", "2053", "4033"})
 
+# Every real frame is hex digits only. The checksum is a single XOR byte, so
+# about 1 in 256 corrupted frames still passes it; this catches most of those.
+_HEX_RE = re.compile(r"[0-9a-fA-F]+")
+
+# The level sensor reports a percentage; anything above is a corrupted frame.
+MAX_TANK_LEVEL = 100
+
+# Change-filter keys of the messages that carry live state. They are forgotten
+# on a reconnect so that the first one of each is decoded afresh.
+_LIVE_KEYS: frozenset[str] = KNOWN_PREFIXES | {"json:tanklevels"}
+
 
 # ==========================================================================
 # Public snapshot handed to Home Assistant
@@ -251,8 +263,9 @@ class RainDirectorData:
     tank_level: Optional[int] = None
     tank_level_unknown_byte: Optional[str] = None
 
-    led_flags: frozenset[str] = frozenset()
-    button_flags: frozenset[str] = frozenset()
+    # None until the first status frame arrives, which is not the same as "all off".
+    led_flags: Optional[frozenset[str]] = None
+    button_flags: Optional[frozenset[str]] = None
 
     mode_code: Optional[int] = None
     mode_name: Optional[str] = None
@@ -306,6 +319,25 @@ def latched_values(data: RainDirectorData) -> dict[str, Optional[str]]:
     return {name: getattr(data, name) for name in LATCHED_FIELDS}
 
 
+def clear_live(data: RainDirectorData) -> RainDirectorData:
+    """Return `data` with everything read live off the bus set to unknown.
+
+    Used when the connection drops: whatever happened meanwhile is not known,
+    so nothing from before may be shown, or counted as water, afterwards.
+    """
+    return replace(
+        data,
+        tank_level=None,
+        tank_level_unknown_byte=None,
+        led_flags=None,
+        button_flags=None,
+        mode_code=None,
+        mode_name=None,
+        r_value=None,
+        m_value=None,
+    )
+
+
 def restore_latched(data: RainDirectorData, stored: object) -> RainDirectorData:
     """Return `data` with any valid stored latched values put back.
 
@@ -345,8 +377,15 @@ class BusFrameDecoder:
         self._recent: deque[str] = deque(maxlen=CONTEXT_LINES)
 
     def reset_connection(self) -> None:
-        """Forget per-connection state; change-filtering history is kept."""
+        """Forget per-connection state, including the last live messages.
+
+        Without that, a live message identical to the last one before the
+        drop would be filtered out as "unchanged" and its value stay unknown.
+        The filter for the other (text, commissioning, unknown) messages is kept.
+        """
         self._pending_poll = None
+        for key in _LIVE_KEYS:
+            self._last_seen.pop(key, None)
         # Lines from before a reconnect say nothing about what follows it.
         self._recent.clear()
 
@@ -402,6 +441,8 @@ class BusFrameDecoder:
     ) -> tuple[Optional[RainDirectorData], list[str]]:
         if not checksum_ok(packet):
             return None, [f"Bad checksum, dropping frame: <{packet}"]
+        if not _HEX_RE.fullmatch(packet):
+            return None, [f"Non-hex characters, dropping frame: <{packet}"]
 
         if packet in POLL_FRAMES:
             self._pending_poll = packet
@@ -431,6 +472,8 @@ class BusFrameDecoder:
         self._last_seen[prefix] = packet
 
         updates = self._decode_payload(prefix, packet[4:-2])
+        if updates.get("tank_level", 0) > MAX_TANK_LEVEL:
+            return None, [f"Tank level above {MAX_TANK_LEVEL}%, dropping frame: <{packet}"]
         if not updates:
             if prefix not in KNOWN_PREFIXES:
                 return self._mark_unknown(

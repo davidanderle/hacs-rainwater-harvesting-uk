@@ -9,15 +9,13 @@ from homeassistant.components.sensor import (
     SensorEntity,
     SensorStateClass,
 )
-from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import PERCENTAGE, UnitOfVolume
+from homeassistant.const import PERCENTAGE, EntityCategory, UnitOfVolume
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.entity import EntityCategory
-from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .const import DOMAIN
-from .coordinator import RainDirectorCoordinator
+from .coordinator import RainDirectorConfigEntry, RainDirectorCoordinator
 from .entity import RainDirectorEntity
+from .protocol import ACTION_MESSAGES, DISPLAY_MESSAGES, STATE_NAMES
 
 _COMMISSION_FIELDS = ("commission_drain", "commission_mains", "commission_rainwater")
 
@@ -35,11 +33,11 @@ _WATER_SENSORS = (
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    entry: ConfigEntry,
-    async_add_entities: AddEntitiesCallback,
+    entry: RainDirectorConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up Rain Director sensor entities for one config entry."""
-    coordinator: RainDirectorCoordinator = hass.data[DOMAIN][entry.entry_id]
+    coordinator = entry.runtime_data
     entities: list[RainDirectorEntity] = [
         TankLevelSensor(coordinator, entry.entry_id),
         ModeSensor(coordinator, entry.entry_id),
@@ -77,6 +75,28 @@ class _LatchedSensorMixin:
     def available(self) -> bool:
         """Always available: the value is a stored last-known one, not live."""
         return True
+
+
+class _EnumSensorMixin:
+    """For sensors with a fixed set of named values.
+
+    Home Assistant rejects an enum value that isn't one of its options, so a
+    value outside the known set (an unmapped mode code, or a stored value from
+    another version) is added to them for as long as it is the current one.
+
+    Must come before SensorEntity in the bases so it wins the lookup.
+    """
+
+    _attr_device_class = SensorDeviceClass.ENUM
+    _known_options: tuple[str, ...] = ()
+
+    @property
+    def options(self) -> list[str]:
+        """Return the known values, plus the current one if it isn't among them."""
+        value = self.native_value
+        if value is None or value in self._known_options:
+            return list(self._known_options)
+        return [*self._known_options, value]
 
 
 class WaterTotalSensor(RainDirectorEntity, SensorEntity):
@@ -146,11 +166,12 @@ class TankLevelSensor(RainDirectorEntity, SensorEntity):
         return {"unknown_byte": self.coordinator.data.tank_level_unknown_byte}
 
 
-class ModeSensor(RainDirectorEntity, SensorEntity):
+class ModeSensor(_EnumSensorMixin, RainDirectorEntity, SensorEntity):
     """Current Rain Director operating mode, decoded from the debug JSON."""
 
     _attr_translation_key = "mode"
     _attr_icon = "mdi:state-machine"
+    _known_options = tuple(STATE_NAMES.values())
 
     def __init__(self, coordinator: RainDirectorCoordinator, entry_id: str) -> None:
         """Initialize entity."""
@@ -170,7 +191,7 @@ class ModeSensor(RainDirectorEntity, SensorEntity):
         return {"mode_code": self.coordinator.data.mode_code}
 
 
-class DisplayModeSensor(_LatchedSensorMixin, RainDirectorEntity, SensorEntity):
+class DisplayModeSensor(_EnumSensorMixin, _LatchedSensorMixin, RainDirectorEntity, SensorEntity):
     """Screen currently shown on the control unit, from its '(display)' log lines.
 
     The unit only prints one when the screen changes, so the last known
@@ -179,6 +200,7 @@ class DisplayModeSensor(_LatchedSensorMixin, RainDirectorEntity, SensorEntity):
 
     _attr_translation_key = "display_mode"
     _attr_icon = "mdi:monitor"
+    _known_options = tuple(DISPLAY_MESSAGES.values())
 
     def __init__(self, coordinator: RainDirectorCoordinator, entry_id: str) -> None:
         """Initialize entity."""
@@ -190,7 +212,7 @@ class DisplayModeSensor(_LatchedSensorMixin, RainDirectorEntity, SensorEntity):
         return self.coordinator.data.display_mode
 
 
-class LastActionSensor(_LatchedSensorMixin, RainDirectorEntity, SensorEntity):
+class LastActionSensor(_EnumSensorMixin, _LatchedSensorMixin, RainDirectorEntity, SensorEntity):
     """Last action the controller announced (fill, drain, refresh).
 
     Events are only announced when they happen, so the last known value is
@@ -199,6 +221,7 @@ class LastActionSensor(_LatchedSensorMixin, RainDirectorEntity, SensorEntity):
 
     _attr_translation_key = "last_action"
     _attr_icon = "mdi:gesture-tap-button"
+    _known_options = tuple(ACTION_MESSAGES.values())
 
     def __init__(self, coordinator: RainDirectorCoordinator, entry_id: str) -> None:
         """Initialize entity."""

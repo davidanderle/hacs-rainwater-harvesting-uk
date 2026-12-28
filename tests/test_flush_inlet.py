@@ -27,7 +27,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(__file__))
 
-from ha_stubs import load  # noqa: E402
+from ha_stubs import fake_entry, load  # noqa: E402
 
 protocol = load("protocol")
 sensor = load("sensor")
@@ -228,7 +228,7 @@ def test_a_store_written_before_these_fields_existed_still_loads():
 # -- coordinator -------------------------------------------------------------------------------
 
 def _coordinator():
-    return coordinator_module.RainDirectorCoordinator(object(), "10.0.0.1", 8899, "entry1", 100)
+    return coordinator_module.RainDirectorCoordinator(object(), fake_entry(100))
 
 
 def test_the_coordinator_saves_the_stamp_and_logs_no_warning():
@@ -318,16 +318,10 @@ def test_the_sensors_are_timestamp_diagnostics_with_stable_ids():
 def test_the_sensors_are_registered_in_setup():
     import asyncio
 
-    class Hass:
-        data = {}
-
-    class Entry:
-        entry_id = "entry1"
-
-    hass = Hass()
-    hass.data = {sensor.DOMAIN: {"entry1": _coordinator()}}
+    entry = fake_entry()
+    entry.runtime_data = _coordinator()
     added = []
-    asyncio.run(sensor.async_setup_entry(hass, Entry(), added.extend))
+    asyncio.run(sensor.async_setup_entry(object(), entry, added.extend))
     names = {type(e).__name__ for e in added}
     assert {"LastInletFlushSensor", "LastAutoRefreshSensor"} <= names
 

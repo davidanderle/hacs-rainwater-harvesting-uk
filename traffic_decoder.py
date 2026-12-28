@@ -5,7 +5,7 @@ system (valve controller <-> LED controller <-> button controller),
 forwarded over TCP by an EW11A RS485-to-WiFi bridge.
 
 Usage:
-    nc 192.168.1.46 8899 | python3 rainwater_level_filter.py
+    nc 192.168.1.46 8899 | python3 traffic_decoder.py
 
 --------------------------------------------------------------------------
 Frame format (reverse engineered, not a documented protocol)
@@ -47,8 +47,8 @@ internal tank-level state, e.g.:
     {"tanklevels":{"top":"0","bottom":"0","state":"1","r":"58","m":"21"}}
 
 "state" is the rain director's operating mode -- known codes are in
-STATE_NAMES below. "r"/"m" are still unconfirmed, possibly rainwater/
-mains fill timeout counters. A second message shows up once, at the
+STATE_NAMES below. "r"/"m" count how many times a rainwater/mains refill
+was triggered (see developers.md). A second message shows up once, at the
 end of commissioning:
 
     {"commisiondata":{"drain":"0","mains":"43","rainwater":"90"}}
@@ -303,6 +303,9 @@ ACTION_MESSAGES: dict[str, str] = {
     "Auto refresh": "auto_refresh",
 }
 
+# Actions that are events: every announcement is printed, repeats included.
+EVENT_ACTIONS = frozenset({"flush_inlet", "auto_refresh"})
+
 TEXT_CHATTER = frozenset(
     {
         "Write tank levels data to RAM",
@@ -381,7 +384,8 @@ class BusFilter:
         else:
             key, description = "text:unknown", "UNKNOWN TEXT"
 
-        if self._changed(key, line):
+        is_event = ACTION_MESSAGES.get(line) in EVENT_ACTIONS
+        if self._changed(key, line) or is_event:
             self._print(f"{line}\t# {description}")
 
     def handle(self, packet: str) -> None:

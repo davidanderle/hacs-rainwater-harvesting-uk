@@ -3,9 +3,8 @@
 from __future__ import annotations
 
 import asyncio
-import logging
 
-import voluptuous as vol
+import homeassistant.helpers.config_validation as cv
 from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
 from homeassistant.const import CONF_HOST, CONF_PORT, UnitOfVolume
 from homeassistant.helpers.selector import (
@@ -23,7 +22,10 @@ from .const import (
     MIN_TANK_LITRES,
 )
 
-_LOGGER = logging.getLogger(__name__)
+try:
+    import probatio as vol
+except ImportError:  # Home Assistant before 2026.9
+    import voluptuous as vol
 
 _CONNECT_TIMEOUT = 10
 # The bus is very chatty (~10ms/message), so if this is really the
@@ -58,8 +60,9 @@ class RainDirectorConfigFlow(ConfigFlow, domain=DOMAIN):
             port = user_input[CONF_PORT]
             tank_litres = float(user_input[CONF_TANK_LITRES])
 
-            await self.async_set_unique_id(f"{host}:{port}")
-            self._abort_if_unique_id_configured()
+            # The bridge offers no stable ID, and its address can change, so
+            # compare with the current addresses instead of using a unique_id.
+            self._async_abort_entries_match({CONF_HOST: host, CONF_PORT: port})
 
             errors = await self._async_test_connection(host, port)
             if not errors:
@@ -71,7 +74,7 @@ class RainDirectorConfigFlow(ConfigFlow, domain=DOMAIN):
         data_schema = vol.Schema(
             {
                 vol.Required(CONF_HOST): str,
-                vol.Required(CONF_PORT, default=DEFAULT_PORT): int,
+                vol.Required(CONF_PORT, default=DEFAULT_PORT): cv.port,
                 vol.Required(CONF_TANK_LITRES, default=DEFAULT_TANK_LITRES): _tank_selector(),
             }
         )
@@ -80,10 +83,9 @@ class RainDirectorConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_reconfigure(self, user_input: dict | None = None) -> ConfigFlowResult:
         """Update host/port and/or tank volume on an existing entry.
 
-        Deliberately doesn't touch the entry's unique_id: pointing the
-        same entry at a new device's IP is exactly what this step is
-        for, so its entities, history, water totals and any dashboard or
-        automation references to them are kept rather than starting over.
+        Pointing the same entry at a new device's IP is exactly what this
+        step is for: its entities, history, water totals and any dashboard
+        or automation references to them are kept rather than starting over.
 
         The bridge is only test-connected if the host or port actually
         changed, so the tank volume can still be edited while the bridge
@@ -102,6 +104,7 @@ class RainDirectorConfigFlow(ConfigFlow, domain=DOMAIN):
                 reconfigure_entry.data.get(CONF_PORT),
             )
             if connection_changed:
+                self._async_abort_entries_match({CONF_HOST: host, CONF_PORT: port})
                 errors = await self._async_test_connection(host, port)
             if not errors:
                 return self.async_update_reload_and_abort(
@@ -120,7 +123,7 @@ class RainDirectorConfigFlow(ConfigFlow, domain=DOMAIN):
                 ): str,
                 vol.Required(
                     CONF_PORT, default=reconfigure_entry.data.get(CONF_PORT, DEFAULT_PORT)
-                ): int,
+                ): cv.port,
                 vol.Required(
                     CONF_TANK_LITRES,
                     default=reconfigure_entry.data.get(CONF_TANK_LITRES, DEFAULT_TANK_LITRES),
@@ -133,7 +136,7 @@ class RainDirectorConfigFlow(ConfigFlow, domain=DOMAIN):
 
     @staticmethod
     async def _async_test_connection(host: str, port: int) -> dict[str, str]:
-        """Open a TCP connection and wait briefly for at least one line.
+        """Open a TCP connection and wait briefly for some bus traffic.
 
         This proves there's a live, chatty serial bridge on the other
         end rather than just some unrelated open port answering the TCP
@@ -143,14 +146,17 @@ class RainDirectorConfigFlow(ConfigFlow, domain=DOMAIN):
             reader, writer = await asyncio.wait_for(
                 asyncio.open_connection(host, port), timeout=_CONNECT_TIMEOUT
             )
-        except (OSError, asyncio.TimeoutError):
+        except OSError:  # includes TimeoutError
             return {"base": "cannot_connect"}
 
         try:
-            await asyncio.wait_for(reader.read(256), timeout=_TRAFFIC_TIMEOUT)
-        except asyncio.TimeoutError:
+            received = await asyncio.wait_for(reader.read(256), timeout=_TRAFFIC_TIMEOUT)
+        except TimeoutError:
             return {"base": "no_traffic"}
+        except OSError:
+            return {"base": "cannot_connect"}
         finally:
             writer.close()
 
-        return {}
+        # Nothing read means the other end closed the connection straight away.
+        return {} if received else {"base": "no_traffic"}

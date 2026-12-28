@@ -13,7 +13,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(__file__))
 
-from ha_stubs import load  # noqa: E402
+from ha_stubs import fake_entry, load  # noqa: E402
 
 Coordinator = load("coordinator").RainDirectorCoordinator
 
@@ -40,7 +40,7 @@ MODE_COMMISSION = '{"tanklevels":{"top":"50","bottom":"0","state":"9","r":"1","m
 
 
 def make(tank_litres=100):
-    return Coordinator(object(), "10.0.0.1", 8899, "entry1", tank_litres)
+    return Coordinator(object(), fake_entry(tank_litres))
 
 
 def feed(c, *lines):
@@ -114,10 +114,38 @@ def test_disconnect_resets_the_baseline_so_reconnect_is_not_a_fill():
     assert totals(c).rain_filled == 1.0
     c._set_connected(True)
     c._set_connected(False)  # bridge drops; level moves a lot while away
-    feed(c, level(80))  # first reading after reconnect: baseline only
+    feed(c, MODE_NORMAL, LED_RAIN, level(80))  # first level after reconnect: baseline only
     assert totals(c).rain_filled == 1.0
     feed(c, level(81))
     assert totals(c).rain_filled == 2.0
+
+
+def test_led_frame_before_the_first_level_after_a_reconnect_is_not_a_fill():
+    c = make()
+    c._set_connected(True)
+    feed(c, MODE_NORMAL, LED_IDLE, level(50))
+    c._set_connected(False)
+    c._set_connected(True)
+    feed(c, MODE_NORMAL, LED_RAIN, level(80))
+    assert totals(c).rain_filled == 0.0
+
+
+def test_unchanged_level_after_a_reconnect_still_sets_the_baseline():
+    c = make()
+    c._set_connected(True)
+    feed(c, MODE_NORMAL, LED_RAIN, level(50))
+    c._set_connected(False)
+    c._set_connected(True)
+    feed(c, MODE_NORMAL, LED_RAIN, level(50), level(51))
+    assert totals(c).rain_filled == 1.0
+
+
+def test_live_values_are_unknown_after_a_disconnect():
+    c = make()
+    c._set_connected(True)
+    feed(c, MODE_NORMAL, LED_RAIN, level(50))
+    c._set_connected(False)
+    assert (c.data.tank_level, c.data.led_flags, c.data.mode_code) == (None, None, None)
 
 
 def test_tank_size_is_applied():

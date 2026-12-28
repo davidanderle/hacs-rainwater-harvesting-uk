@@ -259,7 +259,7 @@ def test_unknown_text_is_flagged_once_while_unchanged():
     assert notices == []
 
 
-def test_reset_connection_clears_pending_poll_but_keeps_change_filter():
+def test_reset_connection_clears_pending_poll_and_live_change_filter():
     decoder = BusFrameDecoder()
     data = RainDirectorData()
     reply = _frame("2053" + "3a00")
@@ -271,9 +271,41 @@ def test_reset_connection_clears_pending_poll_but_keeps_change_filter():
     new_data, notices = decoder.process_line("<" + _frame("2053" + "3b00"), data)
     assert notices == []
     assert new_data.tank_level == 0x3b
-    # Unchanged frame is still suppressed after the reset.
-    new_data, notices = decoder.process_line("<" + _frame("2053" + "3b00"), new_data)
+    again, _ = decoder.process_line("<" + _frame("2053" + "3b00"), new_data)
+    assert again is None  # unchanged, so filtered
+    # After a reset the same frame counts as news: the live value was dropped.
+    decoder.reset_connection()
+    again, _ = decoder.process_line("<" + _frame("2053" + "3b00"), new_data)
+    assert again.tank_level == 0x3b
+
+
+def test_reset_connection_keeps_the_filter_for_other_messages():
+    decoder = BusFrameDecoder()
+    data, _ = _feed(decoder, RainDirectorData(), "Something new happened")
+    decoder.reset_connection()
+    assert decoder.process_line("Something new happened", data) == (None, [])
+
+
+def test_non_hex_frame_with_valid_checksum_is_dropped():
+    decoder = BusFrameDecoder()
+    for payload in ("2053zz00", "1053 1 1", "4033-1", "99xx00"):
+        new_data, notices = decoder.process_line("<" + _frame(payload), RainDirectorData())
+        assert new_data is None, payload
+        assert "Non-hex" in notices[0], payload
+
+
+def test_level_above_100_percent_is_dropped():
+    decoder = BusFrameDecoder()
+    data, _ = _feed(decoder, RainDirectorData(), "<" + _frame("2053" + "6400"))
+    assert data.tank_level == 100
+    new_data, notices = decoder.process_line("<" + _frame("2053" + "ff00"), data)
     assert new_data is None
+    assert "above 100%" in notices[0]
+
+
+def test_flags_are_unknown_until_the_first_frame():
+    assert RainDirectorData().led_flags is None
+    assert RainDirectorData().button_flags is None
 
 
 def test_commissioning_and_engineering_messages_are_all_known():

@@ -18,7 +18,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(__file__))
 
-from ha_stubs import load  # noqa: E402
+from ha_stubs import fake_entry, load  # noqa: E402
 
 protocol = load("protocol")
 sensor = load("sensor")
@@ -54,7 +54,7 @@ def frame(payload):
 
 
 def make():
-    return Coordinator(object(), "10.0.0.1", 8899, "entry1", 100)
+    return Coordinator(object(), fake_entry(100))
 
 
 def feed(c, *lines):

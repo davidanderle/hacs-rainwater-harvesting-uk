@@ -13,6 +13,7 @@ Usage:
     Coordinator = load("coordinator").RainDirectorCoordinator
 """
 
+import asyncio
 import enum
 import importlib
 import os
@@ -27,14 +28,34 @@ PKG_DIR = os.path.abspath(
 
 # -- stand-in classes -------------------------------------------------------------
 
+class FakeConfigEntry:
+    """Stand-in for a loaded config entry."""
+
+    def __class_getitem__(cls, item):
+        return cls
+
+    def __init__(self, data, entry_id):
+        self.data, self.entry_id = data, entry_id
+
+    def async_create_background_task(self, hass, target, name):
+        return asyncio.get_running_loop().create_task(target, name=name)
+
+
+def fake_entry(tank_litres=100, host="10.0.0.1", port=8899):
+    """A config entry with the given settings and the ID the tests expect."""
+    return FakeConfigEntry({"host": host, "port": port, "tank_litres": tank_litres}, "entry1")
+
+
 class FakeCoordinatorBase:
     """Stand-in for DataUpdateCoordinator."""
 
     def __class_getitem__(cls, item):
         return cls
 
-    def __init__(self, hass, logger, name=None, update_interval=None):
+    def __init__(self, hass, logger, *, config_entry, name=None, update_interval=None):
         self.hass = hass
+        self.config_entry = config_entry
+        self.name = name
         self.updates = []  # every snapshot pushed to entities
 
     def async_set_updated_data(self, data):
@@ -96,6 +117,7 @@ class _Platform(enum.Enum):
 
 
 class _SensorDeviceClass(enum.Enum):
+    ENUM = "enum"
     TIMESTAMP = "timestamp"
     WATER = "water"
 
@@ -135,8 +157,11 @@ def install():
         Platform=_Platform,
         PERCENTAGE="%",
         UnitOfVolume=_UnitOfVolume,
+        EntityCategory=_EntityCategory,
+        CONF_HOST="host",
+        CONF_PORT="port",
     )
-    _stub("homeassistant.config_entries", ConfigEntry=object)
+    _stub("homeassistant.config_entries", ConfigEntry=FakeConfigEntry)
     _stub("homeassistant.components")
     _stub(
         "homeassistant.components.sensor",
@@ -151,8 +176,8 @@ def install():
         DataUpdateCoordinator=FakeCoordinatorBase,
         CoordinatorEntity=FakeCoordinatorEntity,
     )
-    _stub("homeassistant.helpers.entity", DeviceInfo=dict, EntityCategory=_EntityCategory)
-    _stub("homeassistant.helpers.entity_platform", AddEntitiesCallback=object)
+    _stub("homeassistant.helpers.device_registry", DeviceInfo=dict)
+    _stub("homeassistant.helpers.entity_platform", AddConfigEntryEntitiesCallback=object)
 
     # A synthetic package, so the relative imports resolve WITHOUT running
     # the real __init__.py (which needs far more of Home Assistant).

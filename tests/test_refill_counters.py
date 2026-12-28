@@ -16,7 +16,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(__file__))
 
-from ha_stubs import load  # noqa: E402
+from ha_stubs import fake_entry, load  # noqa: E402
 
 sensor = load("sensor")
 Coordinator = load("coordinator").RainDirectorCoordinator
@@ -30,7 +30,7 @@ def json_line(r, m, state=1, top=60):
 
 
 def make():
-    return Coordinator(object(), "10.0.0.1", 8899, "entry1", 100)
+    return Coordinator(object(), fake_entry(100))
 
 
 def r_sensor(c):

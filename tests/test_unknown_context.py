@@ -20,7 +20,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(__file__))
 
-from ha_stubs import load  # noqa: E402
+from ha_stubs import fake_entry, load  # noqa: E402
 
 protocol = load("protocol")
 sensor = load("sensor")
@@ -162,7 +162,7 @@ def test_an_unexpected_response_inside_a_poll_window_also_carries_context():
 # -- reaching the log and the sensor ---------------------------------------------------------
 
 def _coordinator():
-    return coordinator_module.RainDirectorCoordinator(object(), "10.0.0.1", 8899, "entry1", 100)
+    return coordinator_module.RainDirectorCoordinator(object(), fake_entry(100))
 
 
 def test_the_warning_that_reaches_the_log_includes_the_context():

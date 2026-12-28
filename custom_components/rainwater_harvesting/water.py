@@ -88,7 +88,7 @@ class WaterTotals:
 def apply_level_change(
     totals: WaterTotals,
     litres: float,
-    led_flags: Iterable[str],
+    led_flags: Optional[Iterable[str]],
     mode_code: Optional[int],
 ) -> WaterTotals:
     """Return `totals` updated for one level change of `litres` (+ rise, - fall)."""
@@ -97,7 +97,7 @@ def apply_level_change(
     if mode_code is None or mode_code in EXCLUDED_MODES or litres == 0:
         return totals
 
-    flags = set(led_flags)
+    flags = set(led_flags or ())
 
     if litres > 0:
         rain, mains = "rain_filling" in flags, "mains_filling" in flags
@@ -143,7 +143,7 @@ class WaterMeter:
     def update(
         self,
         level: Optional[float],
-        led_flags: Iterable[str],
+        led_flags: Optional[Iterable[str]],
         mode_code: Optional[int],
     ) -> bool:
         """Process one reading. Returns True if the totals changed."""

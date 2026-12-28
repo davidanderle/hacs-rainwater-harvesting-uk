@@ -1,7 +1,9 @@
 # For developers
 - `traffic_decoder.py` -- standalone sniffer/decoder script, run against the raw bus stream from the command line. Useful for debugging or for capturing new frame types before wiring them into the integration.
 - `custom_components/rainwater_harvesting/` -- the HACS integration itself.
-- `tests/test_protocol.py` -- unit tests for the integration's decoder.
+- `simulate_ew11a.py` -- a fake bridge that streams synthetic bus traffic, for trying the integration without the hardware.
+- `tests/` -- each file is a standalone script, e.g. `python3 tests/test_protocol.py`. `test_protocol.py` and `test_water.py` test plain Python; the others run the integration's own modules against small Home Assistant stand-ins (`ha_stubs.py`), so they don't prove that Home Assistant itself accepts the result.
+- [docs/water-counters.md](docs/water-counters.md) -- what the litre counters count, and their limits.
 
 ## Standalone: sniffing from the command line
 
@@ -16,12 +18,10 @@ This prints a human-readable, change-filtered log of bus traffic -- handy for de
 The EW11A only being reachable over raw TCP -- no MODBUS, nothing pollable, no request/response protocol on a schedule -- ruled out both a polling `DataUpdateCoordinator` and needing an MQTT broker in the middle. Instead, the integration opens **one persistent TCP connection**
 to the EW11A for as long as it's loaded and reads continuously, exactly like the `nc` command above. That connection feeds a decoder ported from `traffic_decoder.py` (checksum validation, frame parsing, JSON handling, poll/reply pairing), which produces immutable state snapshots; an entity's state only changes when a decoded value actually differs from last time. The bus itself does roughly 100 messages/sec, but the vast majority are re-announcements of state that hasn't moved, so this filtering is what keeps Home Assistant's recorder database from filling up with identical rows.
 
-If the connection drops (WiFi blip, EW11A reboot), it reconnects with exponential backoff (5s -> 10s -> 20s -> ... capped at 60s).
+If the connection drops (WiFi blip, EW11A reboot), it reconnects with exponential backoff (5s -> 10s -> 20s -> ... capped at 60s), starting over at 5s once a connection has delivered data. A connection that stays silent for 30s is treated as lost too, because a bridge that loses power doesn't close its connection. An outage is logged as one warning; the retries are only logged at debug level. After a drop all live values are unknown until the bus reports them again.
 
 > [!Note]
 > the EW11A accepts at least two simultaneous TCP connections in this mode, so you can run `nc` (or `traffic_decoder.py`) alongside the integration to watch the bus while it runs.
-
-
 
 ### Entities
 
@@ -38,34 +38,16 @@ If the connection drops (WiFi blip, EW11A reboot), it reconnects with exponentia
 | Bus connection | binary_sensor | Connectivity; the one entity that stays available even when the bus is down |
 | Drop / No rainwater / Tap / Holiday / Recycle / Engineering mode LED | binary_sensor | From the `1053` push frame |
 | Rain filling / Mains filling LED | binary_sensor | Low byte of the `1053` frame (`0x01` / `0x02`). Lit while the tank is being filled from rainwater / the mains (confirmed on the unit during real refills) |
-| Rainwater saved | sensor | Litres, net: rain filled minus rain drained. Can go down; see *Water counters* |
+| Rainwater saved | sensor | Litres, net: rain filled minus rain drained. Can go down; see [Water counters](docs/water-counters.md) |
 | Rainwater filled / Mains water filled | sensor | Litres delivered into the tank by each source (always increasing) |
 | Rainwater drained | sensor | Diagnostic: litres drained back out in holiday/refresh cycles |
 | Drop / Tap / Holiday / Recycle button | binary_sensor | From the `4033` reply |
 
-**Latched values.** The unit sends its commissioning data only once (at power-up) and its display/action lines only when something happens, and never repeats them. So *Display*, *Last action* and the three *Commissioning* sensors keep their **last known value**: it is saved to `.storage` as soon as it changes and restored when Home Assistant restarts, and these sensors stay available while the bus is down instead of flipping to unavailable. They read *unknown* only if the unit has never sent the value since the integration started saving it (power-cycle the unit once to make it send the commissioning data again). Everything else (level, mode, `r`, `m`, LEDs, buttons) is live and goes unavailable while the bus is down.
+**Latched values.** The unit sends its commissioning data only once (at power-up) and its display/action lines only when something happens, and never repeats them. So *Display*, *Last action* and the three *Commissioning* sensors keep their **last known value**: it is saved to `.storage` within seconds of changing and restored when Home Assistant restarts, and these sensors stay available while the bus is down instead of flipping to unavailable. They read *unknown* only if the unit has never sent the value since the integration started saving it (power-cycle the unit once to make it send the commissioning data again). They have their own store, separate from the water totals; both are deleted when the integration entry is deleted. Everything else (level, mode, `r`, `m`, LEDs, buttons) is live and goes unavailable while the bus is down.
 
 ### Extending it
 - New frame type or JSON message: add a decode function in `protocol.py` and a case in `BusFrameDecoder`, following the existing ones -- it's plain, dependency-free Python with its own test file (`tests/test_protocol.py`), so new decoding logic can be validated against captured frames without touching Home Assistant at all.
-- New confirmed meaning for `r`/`m` or an unmapped `state` code: update the tables/docstrings at the top of `protocol.py`.
-
-## Water counters
-The integration turns changes in the tank level into litres (using the tank volume you configured: 1% = 1 L for 100 L) and attributes them with the unit's own filling lights. Four sensors, all kept across restarts and reloads in their own store (`.storage/rainwater_harvesting.<entry id>.water`):
-
-| Sensor | Meaning |
-|---|---|
-| **Rainwater filled** | Litres pushed into the tank while the *Rain filling* light is on. Only increases. |
-| **Mains water filled** | Litres pushed into the tank while the *Mains filling* light is on. Only increases. |
-| **Rainwater drained** | Litres the unit emptied back out in a holiday or refresh drain. Only increases. Diagnostic. |
-| **Rainwater saved** | *Rainwater filled* minus *Rainwater drained*. |
-
-*Rainwater saved* is the rainwater delivered into the tank, i.e. mains water that did not have to be used. A refresh or holiday cycle drains the tank and later pushes fresh rainwater back in, and that refill is not a saving, so the drain is subtracted and the refill adds it back: a full cycle nets to about zero. Because it can go down, it is a `total` sensor (not `total_increasing`, which Home Assistant would read as a meter reset). Use it with the Energy dashboard or `utility_meter` for daily/monthly figures.
-
-What is counted: only level changes in normal operation. Commissioning (states 9, 15) and engineering mode (13) are ignored entirely; falls in normal use are the house drawing water and are never counted; if both filling lights are on at once the source is ambiguous and the rise is skipped. After a bus reconnect the first reading only sets a new baseline, so a reconnect can never look like a fill.
-
-Limits, all small: the level moves in 1% steps; water drawn by the house *during* a fill hides part of that fill (only the net rise is visible); the unit reports its mode about every 7 s, so the first/last few percent of a drain can be missed; and a drain is assumed to be rainwater, so if mains backup water was in the tank at the time *Rainwater saved* dips slightly too low. Deliberately **not** done: attributing consumption to a source, which would need a model of what is mixed in the tank and would often be wrong.
-
-Changing the tank volume only affects water counted from then on; totals already recorded are not rewritten.
+- New confirmed meaning for `r`/`m` or an unmapped `state` code: update the tables/docstrings at the top of `protocol.py`. A new mode, display or action name also needs a translated state in `strings.json` and `translations/en.json` (keep the two identical).
 
 ## Known unknowns
 

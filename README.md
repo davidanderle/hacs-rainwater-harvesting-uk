@@ -10,49 +10,22 @@ control unit, built on top of a fully reverse-engineered RS485 protocol for syst
 This project is an independent Home Assistant integration and is not affiliated with, endorsed by, or sponsored by RainWater Harvesting LTD. RainWater Harvesting LTD and the RainWater Harvesting LTD logo are trademarks of their respective owners.
 
 ## 2. Purpose
-This integration exposes **read only** entities that allows one to construct the Rain Director's front-end LED panel ("display"), and monitor the **attic tank's water level** and **run mode** in real-time:
-![alt text](resources/rain_director_as_ha_card.png)
+This integration exposes **read only** entities that allow you to reconstruct the Rain Director's front LED panel ("display"), and monitor the **attic tank's water level** and **run mode** in real time:
+![Rain Director as a Home Assistant card](resources/rain_director_as_ha_card.png)
 
-Since the Rain Director is always aware whether it's filling the attic tank from the rainwater butt or from mains, the integration also creates a cumulative sensor that can measure, to a good accuracy, how many litres of rainwater you have used, thereby how many litres of **freshwater you've saved**.
+| Entities | What they show |
+|---|---|
+| Attic tank level | Water level in % |
+| Mode, Display, Last action | What the Rain Director is doing |
+| Drop, No rainwater, Tap, Holiday, Recycle, Engineering mode, Rain filling and Mains filling LEDs | The lights on the front panel |
+| Drop, Tap, Holiday and Recycle buttons | Whether a front panel button is pressed |
+| Rainwater saved | How many litres of **freshwater you've saved** ([how it's counted](docs/water-counters.md)) |
+| Rainwater filled, Mains water filled | Litres delivered into the attic tank from each source |
+| Bus connection | Whether the integration is receiving data |
 
-However, the biggest benefit of this integration is that it can fix one of the **system's biggest flaws: a hunting pump** (and consequential burnout/galvanic corrosion/excessive wear). You see, like all submersed, pressure sensitive pumps, this system is also particularly sensitive to **pressure drops** in the piping between the pump and the attic tank. Any minor leak in the rain director's valve, the piping joints, the pump's non-return-valve or pressure switch would, over time, drop the pressure in the piping, resulting in the pump turning on sporadically.
+A few more diagnostic entities are described in the [developer notes](developers.md#entities).
 
-Now, you can fix this by simply connecting a remote controllable 16A smart relay, like a [Sonoff MINI-ZB1GSP](https://sonoff.tech/en-uk/products/sonoff-mini-one-pm-zigbee-smart-switch-mini-zb1gsp) with an [Shelly RC snubber](https://www.shelly.com/products/rc-snubber) (**note inductive load!!!**), and set up an automation in HA that would turn the pump on when the rain director opens its rainwater valve, and turn it off when the pump is not needed:
-```yaml
-alias: Rainwater harvesting control pump
-description: ''
-triggers:
-  - trigger: state
-    entity_id: binary_sensor.cubbyhole_rain_director_rain_filling_led
-    to: 'on'
-  - trigger: state
-    entity_id: binary_sensor.cubbyhole_rain_director_rain_filling_led
-    to: 'off'
-actions:
-  - wait_template: >-
-      {{ states('switch.rainwater_pump_relay') not in ['unavailable', 'unknown'] }}
-    timeout: '00:00:10'
-    continue_on_timeout: false
-  - choose:
-      - conditions:
-          - condition: state
-            entity_id: binary_sensor.cubbyhole_rain_director_rain_filling_led
-            state: 'on'
-        sequence:
-          - action: switch.turn_on
-            target:
-              entity_id: switch.rainwater_pump_relay
-      - conditions:
-          - condition: state
-            entity_id: binary_sensor.cubbyhole_rain_director_rain_filling_led
-            state: 'off'
-        sequence:
-          - action: switch.turn_off
-            target:
-              entity_id: switch.rainwater_pump_relay
-mode: restart
-```
-When powered on, the pump will pump 10s by default to try to build up the pressure, and therefore it'll continue pumping as long as the rainwater valve is kept open by the Rain Director. In my case, I found the electrical junction box inside my home that would go out to the underground tank to ensure that the relay has sufficient RF coverage.
+If your pump **hunts** (keeps turning on for a moment between fills), you can also use these entities to power it only when it's needed: see [Cycling the pump](docs/pump-control.md).
 
 ## 3. Hardware setup
 An [Elfin EW11/EW11A](http://www.hi-flying.com/elfin-ew10-elfin-ew11) RS485-to-WiFi bridge is connected to the Rain Director's RS485 bus (valve controller ↔ LED/button controller ↔ attic tank level sensor) with a custom RJ45 harness, configured in TCP-server mode. This setup exposes the bus as a raw TCP stream: anything that opens a TCP connection to it sees every message on the wire, unencrypted.
@@ -63,12 +36,12 @@ An [Elfin EW11/EW11A](http://www.hi-flying.com/elfin-ew10-elfin-ew11) RS485-to-W
 | 1           |-                  |        |-       |                           |
 | 2           |-                  |        |-       |                           |
 | 3           |-                  |        |-       |                           |
-| 4           |                   | W-Brown|R       | Optional EW11[A] reset^1^ |
+| 4           |                   | W-Brown|R       | Optional EW11[A] reset<sup>1</sup> |
 | 5           | 3                 | Blue   |A+      | RS485 A+ line             |
 | 6           | 6                 | W-Blue |B-      | RS485 B- line             |
 | 7           | 7                 | Orange |12V     | Power supply              |
 | 8           | 4                 | Brown  |0V      | Ground                    |
-> ^1^The EW11[A]'s reset pin can optionally be wired to `pin 5` on the rain director's connection through a N/O pushbutton
+> <sup>1</sup> The EW11[A]'s reset pin can optionally be wired to `pin 5` on the rain director's connection through a N/O pushbutton
 
 > Colour coding is optional, but the RS485 line should be kept as a twisted pair
 
@@ -124,7 +97,7 @@ An [Elfin EW11/EW11A](http://www.hi-flying.com/elfin-ew10-elfin-ew11) RS485-to-W
 3. Under `System settings` > `WAN settings`, set up the network properties, something like
     ```
     DHCP: off
-    WAP IP: 192.168.1.26
+    WAN IP: 192.168.1.26
     Subnet mask: 255.255.255.0
     Gateway: 192.168.1.1
     DNS: 192.168.1.1
@@ -132,17 +105,21 @@ An [Elfin EW11/EW11A](http://www.hi-flying.com/elfin-ew10-elfin-ew11) RS485-to-W
 4. Under `System settings` > `WiFi settings`, set `WiFi mode` to `STA`, and set your home WiFi's `SSID` + `Password` to connect to. 
 5. Press submit
 6. Now to set up the RS485 sniffing, go `Serial port settings` > `Basic settings`, and set `9600 8N1` with `flow control disabled`
-7. Press submit, and **power cycle**
+7. In the communication settings, check that the bridge is a `TCP server` on port `8899`, which is the factory default
+8. Change the default `admin` password: anyone on your network can otherwise change these settings
+9. Press submit, and **power cycle**
 
-## 4. Installation (HACS, custom repository)
-1. HACS -> the three-dot menu -> **Custom repositories**.
-2. Add `https://github.com/davidanderle/hacs-rainwater-harvesting-uk`,
-   category **Integration**.
-3. Install **Rainwater Harvesting**, restart Home Assistant.
-4. Settings -> Devices & Services -> **Add Integration** -> search "RainWater Harvesting".
-5. Enter the EW11x's IP address and port (default `8899`) and your loft tank's volume in litres (default `100`). The setup opens a TPC connection and waits a few seconds for at least one line of traffic to confirm it's the right port before creating the entry.
+## 4. Installation
+Requires Home Assistant 2026.3 or newer.
 
-To change the IP address, port, or tank volume later (e.g. after replacing the EW11x): `Settings -> Devices & Services -> Rain Director -> three-dot menu -> Reconfigure`. Entities, history and water totals are kept. The bridge is only test-connected if the host or port changed, so the tank volume can still be edited while the bridge is down. Entries created before the tank volume option existed use the default until you set it.
+1. Add `https://github.com/davidanderle/hacs-rainwater-harvesting-uk` as a custom repository:
+    - Home Assistant 2026.11 or newer: `Settings` > `Marketplace` > `Add from link`. This needs a connected GitHub account.
+    - Older versions, with HACS: `HACS` > three-dot menu > `Custom repositories`, category **Integration**.
+2. Install **RainWater Harvesting**, and restart Home Assistant.
+3. Go to `Settings` > `Devices & services` > `Add integration`, and search for "RainWater Harvesting".
+4. Enter the EW11[A]'s IP address and port (default `8899`), and your attic tank's volume in litres (default `100`). The setup connects to the bridge and waits a few seconds for bus traffic to confirm that it's the right port.
+
+To change any of these later (e.g. after replacing the EW11[A]), go to `Settings` > `Devices & services` > `RainWater Harvesting`, and select `Reconfigure` from the entry's three-dot menu. Entities, history and water totals are kept.
 
 ## License
 MIT - see [LICENSE](LICENSE).

@@ -6,13 +6,11 @@ from homeassistant.components.binary_sensor import (
     BinarySensorDeviceClass,
     BinarySensorEntity,
 )
-from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.entity import EntityCategory
-from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .const import DOMAIN
-from .coordinator import RainDirectorCoordinator
+from .coordinator import RainDirectorConfigEntry, RainDirectorCoordinator
 from .entity import RainDirectorEntity
 
 _LED_KEYS = (
@@ -45,11 +43,11 @@ _DEFAULT_LED_ICON = "mdi:led-off"  # fallback if a new flag is ever added here f
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    entry: ConfigEntry,
-    async_add_entities: AddEntitiesCallback,
+    entry: RainDirectorConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up Rain Director binary sensor entities for one config entry."""
-    coordinator: RainDirectorCoordinator = hass.data[DOMAIN][entry.entry_id]
+    coordinator = entry.runtime_data
 
     entities: list[RainDirectorEntity] = [ConnectivitySensor(coordinator, entry.entry_id)]
     entities += [LedFlagSensor(coordinator, entry.entry_id, key) for key in _LED_KEYS]
@@ -97,9 +95,10 @@ class LedFlagSensor(RainDirectorEntity, BinarySensorEntity):
         self._flag_key = flag_key
 
     @property
-    def is_on(self) -> bool:
-        """Return True while this LED is lit."""
-        return self._flag_key in self.coordinator.data.led_flags
+    def is_on(self) -> bool | None:
+        """Return True while this LED is lit, None until its state is known."""
+        flags = self.coordinator.data.led_flags
+        return None if flags is None else self._flag_key in flags
 
 
 class ButtonFlagSensor(RainDirectorEntity, BinarySensorEntity):
@@ -115,6 +114,7 @@ class ButtonFlagSensor(RainDirectorEntity, BinarySensorEntity):
         self._flag_key = flag_key
 
     @property
-    def is_on(self) -> bool:
-        """Return True while this button is held."""
-        return self._flag_key in self.coordinator.data.button_flags
+    def is_on(self) -> bool | None:
+        """Return True while this button is held, None until its state is known."""
+        flags = self.coordinator.data.button_flags
+        return None if flags is None else self._flag_key in flags

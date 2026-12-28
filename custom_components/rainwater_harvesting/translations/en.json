@@ -28,7 +28,7 @@
     },
     "error": {
       "cannot_connect": "Could not open a TCP connection to that host/port.",
-      "no_traffic": "Connected, but no bus traffic arrived within a few seconds. Check this is the EW11A's data port and that the bus is powered."
+      "no_traffic": "Connected, but no bus traffic arrived. Check this is the EW11A's data port and that the bus is powered."
     },
     "abort": {
       "already_configured": "This bridge is already configured.",
@@ -38,9 +38,46 @@
   "entity": {
     "sensor": {
       "tank_level": { "name": "Attic tank level" },
-      "mode": { "name": "Mode" },
-      "display_mode": { "name": "Display" },
-      "last_action": { "name": "Last action" },
+      "mode": {
+        "name": "Mode",
+        "state": {
+          "mains_mode_idle": "Mains mode, idle",
+          "rainwater_mode_idle": "Rainwater mode, idle",
+          "holiday_drain": "Holiday drain",
+          "holiday_fill": "Holiday fill",
+          "recycling_drain": "Recycling drain",
+          "commissioning": "Commissioning",
+          "commissioning_drain": "Commissioning drain",
+          "engineering_mode": "Engineering mode"
+        }
+      },
+      "display_mode": {
+        "name": "Display",
+        "state": {
+          "mains_only": "Mains only",
+          "normal": "Normal",
+          "holiday": "Holiday",
+          "refresh": "Refresh",
+          "engineering_mode": "Engineering mode",
+          "exit_engineering_mode": "Exit engineering mode"
+        }
+      },
+      "last_action": {
+        "name": "Last action",
+        "state": {
+          "fill_from_mains": "Fill from mains",
+          "fill_from_rainwater": "Fill from rainwater",
+          "holiday_drain_tank": "Holiday mode drain tank",
+          "refresh_tank": "Refresh tank",
+          "engineering_solenoid_test": "Engineering mode solenoid test",
+          "commission_level_sensor": "Level sensor auto commission",
+          "commission_rainwater_fill": "Auto commission: rainwater fill",
+          "commission_mains_fill": "Auto commission: mains fill",
+          "commission_complete": "Auto commission complete",
+          "flush_inlet": "Flush inlet",
+          "auto_refresh": "Auto refresh"
+        }
+      },
       "last_inlet_flush": { "name": "Last inlet flush" },
       "last_auto_refresh": { "name": "Last auto refresh" },
       "r_value": { "name": "Rainwater refill count" },
