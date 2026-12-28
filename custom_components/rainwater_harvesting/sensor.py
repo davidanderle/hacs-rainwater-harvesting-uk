@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
+
 from homeassistant.components.sensor import (
     SensorDeviceClass,
     SensorEntity,
@@ -43,6 +45,8 @@ async def async_setup_entry(
         ModeSensor(coordinator, entry.entry_id),
         DisplayModeSensor(coordinator, entry.entry_id),
         LastActionSensor(coordinator, entry.entry_id),
+        LastInletFlushSensor(coordinator, entry.entry_id),
+        LastAutoRefreshSensor(coordinator, entry.entry_id),
         RValueSensor(coordinator, entry.entry_id),
         MValueSensor(coordinator, entry.entry_id),
         UnknownMessageSensor(coordinator, entry.entry_id),
@@ -204,6 +208,53 @@ class LastActionSensor(_LatchedSensorMixin, RainDirectorEntity, SensorEntity):
     def native_value(self) -> str | None:
         """Return the last announced action."""
         return self.coordinator.data.last_action
+
+
+class _LastEventSensor(_LatchedSensorMixin, RainDirectorEntity, SensorEntity):
+    """When a one-off event was last announced, as a timestamp.
+
+    The unit only says so at the moment it happens, so the time is latched
+    across restarts and bus outages (stored as an ISO-8601 UTC string).
+    """
+
+    _attr_device_class = SensorDeviceClass.TIMESTAMP
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    #: RainDirectorData field holding the stored time; set by subclasses.
+    _field: str
+
+    def __init__(self, coordinator: RainDirectorCoordinator, entry_id: str) -> None:
+        """Initialize entity."""
+        super().__init__(coordinator, entry_id, self._attr_translation_key)
+
+    @property
+    def native_value(self) -> datetime | None:
+        """Return the time of the last event, or None if never seen."""
+        raw = getattr(self.coordinator.data, self._field)
+        if not isinstance(raw, str):
+            return None
+        try:
+            moment = datetime.fromisoformat(raw)
+        except ValueError:
+            return None
+        # HA requires an aware datetime; a naive stored value is taken as UTC.
+        return moment if moment.tzinfo else moment.replace(tzinfo=timezone.utc)
+
+
+class LastInletFlushSensor(_LastEventSensor):
+    """When the controller last announced "Flush inlet"."""
+
+    _attr_translation_key = "last_inlet_flush"
+    _attr_icon = "mdi:pipe-wrench"
+    _field = "last_flush_inlet"
+
+
+class LastAutoRefreshSensor(_LastEventSensor):
+    """When the controller last announced "Auto refresh"."""
+
+    _attr_translation_key = "last_auto_refresh"
+    _attr_icon = "mdi:autorenew"
+    _field = "last_auto_refresh"
 
 
 def _as_count(value: str | None) -> int | None:

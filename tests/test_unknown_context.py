@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""Tests for the "Flush inlet" action and for unknown-message context.
+"""Tests for the context that accompanies an unknown message.
 
-Seen while away from home: the unit logged "Flush inlet" and put a frame
-<30153b on the bus (type 30, code 15, no payload -- the same shape as the
-poll <30123c to the device that is never installed). One line can't show
-whether that frame is a command from the controller or a reply from the
-absent device; what surrounds it can. So every unknown message now carries
-the raw lines that preceded it, in the log warning and as a sensor
-attribute.
+An unknown frame on its own (say, one shaped like the poll <30123c to the
+never-installed type-30 device) can't show whether it is a command from the
+controller or a reply; what surrounds it can. So every unknown message
+carries the raw lines that preceded it, in the log warning and as a sensor
+attribute. (That is how <30153b was identified as a command; it is now a
+known frame, see test_flush_inlet.py, so these tests use <301638, a frame of
+the same shape that is still unknown.)
 
 Loads the REAL protocol.py / coordinator.py / sensor.py against the minimal
 Home Assistant stand-ins in ha_stubs.py.
@@ -28,7 +28,7 @@ coordinator_module = load("coordinator")
 Decoder = protocol.BusFrameDecoder
 Data = protocol.RainDirectorData
 
-UNKNOWN_FRAME = "<30153b"
+UNKNOWN_FRAME = "<301638"
 POLL_30 = "<30123c"
 
 
@@ -49,22 +49,6 @@ def feed(decoder, data, *lines):
     return data, notices
 
 
-# -- "Flush inlet" is a known action ----------------------------------------------
-
-def test_flush_inlet_is_a_known_action():
-    data, notices = feed(Decoder(), Data(), "Flush inlet")
-    assert data.last_action == "flush_inlet"
-    assert notices == []
-    assert data.unknown_message_count == 0
-
-
-def test_flush_inlet_repeats_are_filtered_like_other_actions():
-    d = Decoder()
-    data, _ = feed(d, Data(), "Flush inlet")
-    new, notices = d.process_line("Flush inlet", data)
-    assert new is None and notices == []
-
-
 # -- context on unknown messages --------------------------------------------------------
 
 def test_unknown_frame_carries_the_lines_that_preceded_it():
@@ -74,7 +58,7 @@ def test_unknown_frame_carries_the_lines_that_preceded_it():
     assert data.last_unknown_message == UNKNOWN_FRAME
     assert data.last_unknown_context == tuple(lead_in)
     assert "preceded by" in notices[0] and POLL_30 in notices[0]
-    assert notices[0].startswith("Unknown frame type, prefix 3015")
+    assert notices[0].startswith("Unknown frame type, prefix 3016")
 
 
 def test_context_does_not_include_the_unknown_line_itself_or_later_lines():
@@ -103,7 +87,7 @@ def test_context_includes_lines_the_decoder_filtered_out():
 def test_first_line_ever_has_no_context_and_a_plain_notice():
     data, notices = feed(Decoder(), Data(), UNKNOWN_FRAME)
     assert data.last_unknown_context == ()
-    assert notices == ["Unknown frame type, prefix 3015: <30153b"]
+    assert notices == ["Unknown frame type, prefix 3016: <301638"]
 
 
 def test_every_kind_of_unknown_message_gets_context():
@@ -201,7 +185,7 @@ def test_the_warning_that_reaches_the_log_includes_the_context():
         logger.removeHandler(capture)
     warnings = [m for m in capture.messages if "Unknown frame type" in m]
     assert len(warnings) == 1
-    assert "<30153b" in warnings[0] and "<30123c" in warnings[0]
+    assert "<301638" in warnings[0] and "<30123c" in warnings[0]
 
 
 def test_sensor_exposes_the_context_as_an_attribute():

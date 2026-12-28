@@ -45,8 +45,8 @@ from __future__ import annotations
 import json
 from collections import deque
 from dataclasses import dataclass, replace
-from datetime import datetime
-from typing import Optional
+from datetime import datetime, timezone
+from typing import Callable, Optional
 
 
 # ==========================================================================
@@ -164,12 +164,39 @@ ACTION_MESSAGES: dict[str, str] = {
     "Auto commission - rainwater fill": "commission_rainwater_fill",
     "Auto commission - mains fill": "commission_mains_fill",
     "Auto commission complete": "commission_complete",
-    # Seen once, unprompted, while the house was empty -- about 32 h after the
-    # last refill, so not the documented 72 h auto-refresh, and the Recycle
+    # Seen twice, unprompted, while the house was empty -- once about 32 h after
+    # the last refill, so not the documented 72 h auto-refresh, and the Recycle
     # ("Flush through") light stayed off. The rain-filling light came on. What
     # it physically does is still unknown; only the unit's own wording is
-    # recorded here. A frame <30153b appeared with it (see README).
+    # recorded here. The frame <30153b followed it both times (see
+    # KNOWN_COMMAND_FRAMES).
     "Flush inlet": "flush_inlet",
+    # Seen once, on an otherwise idle bus (level steady, Drop LED only) and
+    # WITHOUT <30153b, so it is a different routine from "Flush inlet" -- most
+    # likely the documented automatic refresh after about 72 h (3 days) of
+    # inactivity. What it then does to the tank (drain / refill, and in which
+    # state code) is not confirmed; see DRAIN_MODES in water.py.
+    "Auto refresh": "auto_refresh",
+}
+
+# Actions that can recur and are worth knowing the time of. Each one is
+# stamped when announced, and a repeat of the same line is always recorded:
+# the usual "same line twice means no change" filter would otherwise hide a
+# second flush from the "last ..." sensor.
+EVENT_TIMESTAMP_FIELDS: dict[str, str] = {
+    "flush_inlet": "last_flush_inlet",
+    "auto_refresh": "last_auto_refresh",
+}
+
+# Valid frames the CONTROLLER sends as commands, not replies. They are
+# recognised, but deliberately by exact value only: any other frame of the
+# same type still gets flagged as unknown.
+#   30153b  type 30, code 15, no payload -- follows "Flush inlet" directly,
+#           after a completed poll/reply cycle, so it is not the reply to the
+#           (never answered) <30123c poll. Because it is not a reply it must
+#           not consume a pending poll either.
+KNOWN_COMMAND_FRAMES: dict[str, str] = {
+    "30153b": "flush_inlet",
 }
 
 # How many raw bus lines to remember so that an unknown message can be
@@ -238,6 +265,10 @@ class RainDirectorData:
 
     display_mode: Optional[str] = None
     last_action: Optional[str] = None
+    # When "Flush inlet" / "Auto refresh" were last announced: ISO-8601 UTC
+    # strings (stored as text so they latch like the other fields).
+    last_flush_inlet: Optional[str] = None
+    last_auto_refresh: Optional[str] = None
 
     # Running count + most recent example of a frame or debug JSON line
     # that didn't match any known decoder -- the reverse-engineering is
@@ -265,6 +296,8 @@ LATCHED_FIELDS: tuple[str, ...] = (
     "commission_rainwater",
     "display_mode",
     "last_action",
+    "last_flush_inlet",
+    "last_auto_refresh",
 )
 
 
@@ -306,6 +339,8 @@ class BusFrameDecoder:
     def __init__(self) -> None:
         self._last_seen: dict[str, str] = {}
         self._pending_poll: Optional[str] = None
+        # Replaceable so tests can pin the time of an event.
+        self._now: Callable[[], datetime] = lambda: datetime.now(timezone.utc)
         # Every raw line, including the ones filtered out as unchanged.
         self._recent: deque[str] = deque(maxlen=CONTEXT_LINES)
 
@@ -340,7 +375,14 @@ class BusFrameDecoder:
         if line in DISPLAY_MESSAGES:
             key, updates = "text:display", {"display_mode": DISPLAY_MESSAGES[line]}
         elif line in ACTION_MESSAGES:
-            key, updates = "text:action", {"last_action": ACTION_MESSAGES[line]}
+            action = ACTION_MESSAGES[line]
+            key, updates = "text:action", {"last_action": action}
+            stamp_field = EVENT_TIMESTAMP_FIELDS.get(action)
+            if stamp_field:
+                # An event, not a state: every announcement counts.
+                updates[stamp_field] = self._now().isoformat()
+                self._last_seen[key] = line
+                return replace(data, last_update=datetime.now(), **updates), []
         else:
             key = "text:unknown"
             if self._last_seen.get(key) == line:
@@ -363,6 +405,9 @@ class BusFrameDecoder:
 
         if packet in POLL_FRAMES:
             self._pending_poll = packet
+            return None, []
+
+        if packet in KNOWN_COMMAND_FRAMES:
             return None, []
 
         frame_type = packet[:2]

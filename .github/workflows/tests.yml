@@ -20,3 +20,4 @@ jobs:
       - run: python tests/test_latched_values.py
       - run: python tests/test_refill_counters.py
       - run: python tests/test_unknown_context.py
+      - run: python tests/test_flush_inlet.py

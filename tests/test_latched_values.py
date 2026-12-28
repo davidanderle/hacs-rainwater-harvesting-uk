@@ -32,10 +32,14 @@ STORED = {
     "commission_rainwater": "100",
     "display_mode": "normal",
     "last_action": "fill_from_rainwater",
+    "last_flush_inlet": "2026-12-28T09:30:05+00:00",
+    "last_auto_refresh": "2026-12-28T11:00:00+00:00",
 }
 LATCHED_SENSORS = (
     ("DisplayModeSensor", ()),
     ("LastActionSensor", ()),
+    ("LastInletFlushSensor", ()),
+    ("LastAutoRefreshSensor", ()),
     ("CommissionSensor", ("commission_drain",)),
     ("CommissionSensor", ("commission_mains",)),
     ("CommissionSensor", ("commission_rainwater",)),
@@ -79,7 +83,7 @@ def test_latched_fields_are_real_string_fields():
 def test_latched_fields_are_exactly_the_rarely_sent_ones():
     assert set(protocol.LATCHED_FIELDS) == {
         "commission_drain", "commission_mains", "commission_rainwater",
-        "display_mode", "last_action",
+        "display_mode", "last_action", "last_flush_inlet", "last_auto_refresh",
     }
 
 
@@ -181,7 +185,7 @@ def test_latched_store_is_separate_from_the_water_store():
 def test_full_power_cycle_keeps_the_values():
     """Run 1 sees the one-shot messages; run 2 (after a restart) must still show them."""
     run1 = make()
-    feed(run1, COMMISSION, "Normal (display)", "Fill from rainwater")
+    feed(run1, COMMISSION, "Normal (display)", "Flush inlet", "Auto refresh", "Fill from rainwater")
     asyncio.run(run1.async_stop())
 
     run2 = make()  # a fresh start: nothing on the bus yet
@@ -192,6 +196,11 @@ def test_full_power_cycle_keeps_the_values():
     assert build("CommissionSensor", ("commission_mains",), run2).native_value == "73"
     assert build("DisplayModeSensor", (), run2).native_value == "normal"
     assert build("LastActionSensor", (), run2).native_value == "fill_from_rainwater"
+    # The two event times came back as real datetimes, and are the ones run 1 saw.
+    for name, field in (("LastInletFlushSensor", "last_flush_inlet"),
+                        ("LastAutoRefreshSensor", "last_auto_refresh")):
+        value = build(name, (), run2).native_value
+        assert value is not None and value.isoformat() == getattr(run1.data, field), name
 
 
 # -- availability ------------------------------------------------------------------------

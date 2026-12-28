@@ -96,6 +96,7 @@ class _Platform(enum.Enum):
 
 
 class _SensorDeviceClass(enum.Enum):
+    TIMESTAMP = "timestamp"
     WATER = "water"
 
 

@@ -30,7 +30,9 @@ Frame types seen on the bus:
     2053   Attic tank level sensor. Sent in reply to the "20123d" poll.
     30xx   A third device that is permanently absent in this
            installation. The "30123c" poll is sent regularly but no
-           reply has ever been observed for it.
+           reply has ever been observed for it. The one other 30xx frame
+           seen, "30153b", is a command from the controller (see
+           KNOWN_COMMAND_FRAMES), not a reply.
     4033   Button controller status. Sent in reply to the "40123b" poll.
 
 Besides the '<...>' frames, the controller's own debug/log output shares
@@ -194,6 +196,14 @@ POLL_FRAMES: dict[str, str] = {
     "40123b": "40",
 }
 
+# Valid frames the controller sends as commands, not replies. Matched by exact
+# value only; any other frame of the same type is still flagged as unknown.
+# 30153b follows "Flush inlet" directly, after a completed poll/reply cycle,
+# so it is not the reply to the (never answered) <30123c poll.
+KNOWN_COMMAND_FRAMES: dict[str, str] = {
+    "30153b": "Flush inlet",
+}
+
 
 # ==========================================================================
 # The controller's own debug JSON (interleaved with the '<...>' frames)
@@ -285,8 +295,12 @@ ACTION_MESSAGES: dict[str, str] = {
     "Auto commission - rainwater fill": "commission_rainwater_fill",
     "Auto commission - mains fill": "commission_mains_fill",
     "Auto commission complete": "commission_complete",
-    # Seen once while the house was empty (see README); meaning unknown.
+    # Seen twice while the house was empty, each time followed by <30153b;
+    # what it physically does is unknown (see developers.md).
     "Flush inlet": "flush_inlet",
+    # Seen once on an idle bus, without <30153b: a separate routine, probably
+    # the documented automatic refresh after ~72 h of inactivity.
+    "Auto refresh": "auto_refresh",
 }
 
 TEXT_CHATTER = frozenset(
@@ -377,6 +391,13 @@ class BusFilter:
             return
 
         frame_type = packet[:2]
+
+        # A command from the controller: not a reply, so it neither
+        # consumes a pending poll nor gets de-duplicated (each one is an
+        # event).
+        if packet in KNOWN_COMMAND_FRAMES:
+            self._emit(packet, note=f"controller command ({KNOWN_COMMAND_FRAMES[packet]})")
+            return
 
         # 10-series frames are unsolicited pushes, independent of any
         # poll/response pairing. Keyed by full prefix (not just type) in
