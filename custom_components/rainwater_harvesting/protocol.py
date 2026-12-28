@@ -103,17 +103,24 @@ LED_FLAGS: dict[int, str] = {
     # full commissioning run (0x01 set for the whole rainwater phase while
     # the level rose 49% -> 69%, 0x02 for the whole mains phase 69% -> 79%),
     # then confirmed on the unit during real refills. 0x40/0x80 in the high
-    # byte are still unmapped ON PURPOSE: seen only during commissioning
-    # (0xC0 from the start of the drain, 0x40 alone through the fills), in
-    # every run so far. Leaving them unmapped keeps the unmapped-bits
-    # warning armed, which is how the open question gets settled: a normal
-    # top-up or a holiday/refresh drain outside commissioning that shows
-    # either bit will be flagged with its exact value. See developers.md.
+    # byte have no name ON PURPOSE: their individual meaning is not known (see
+    # developers.md). The exact frames they come in during commissioning are
+    # listed in COMMISSIONING_LED_PAYLOADS; any other use of them is flagged.
     0b00000001: "rain_filling",
     0b00000010: "mains_filling",
 }
 
-# Every bit LED_FLAGS names; commissioning frames carry others (0x4001, 0x4002, 0xC000).
+# 1053 payloads with unnamed bits that show up in every commissioning run, so
+# they are not worth flagging. Exact values only, like KNOWN_COMMAND_FRAMES.
+COMMISSIONING_LED_PAYLOADS: frozenset[str] = frozenset(
+    {
+        "c000",  # drain
+        "4001",  # rainwater fill
+        "4002",  # mains fill
+    }
+)
+
+# Every bit LED_FLAGS names.
 KNOWN_LED_MASK: int = 0
 for _bit in LED_FLAGS:
     KNOWN_LED_MASK |= _bit
@@ -484,8 +491,9 @@ class BusFrameDecoder:
         new_data = replace(data, last_update=datetime.now(), **updates)
 
         if prefix == "1053":
-            unmapped = unmapped_led_bits(packet[4:-2])
-            if unmapped:
+            payload = packet[4:-2]
+            unmapped = unmapped_led_bits(payload)
+            if unmapped and payload.lower() not in COMMISSIONING_LED_PAYLOADS:
                 return self._mark_unknown(
                     new_data,
                     f"LED frame has unmapped bits 0x{unmapped:06X}: <{packet}",

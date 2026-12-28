@@ -134,7 +134,15 @@ LED_FLAGS = {
     0b00000010: "Mains filling LED",
 }
 
-# Every bit LED_FLAGS names; commissioning frames carry others (0x4001, 0x4002, 0xC000).
+# Payloads with unnamed bits that show up in every commissioning run (see
+# protocol.py). Exact values only; any other use of those bits is flagged.
+COMMISSIONING_LED_PAYLOADS = {
+    "c000": "commissioning drain",
+    "4001": "commissioning rainwater fill",
+    "4002": "commissioning mains fill",
+}
+
+# Every bit LED_FLAGS names.
 KNOWN_LED_MASK = 0
 for _bit in LED_FLAGS:
     KNOWN_LED_MASK |= _bit
@@ -156,7 +164,9 @@ def decode_led_status(data: str) -> Optional[str]:
     on = decode_flags(combined, LED_FLAGS)
     unmapped = combined & ~KNOWN_LED_MASK
     text = f"LEDs on: {', '.join(on)}" if on else "LEDs: all off"
-    if unmapped:
+    if data.lower() in COMMISSIONING_LED_PAYLOADS:
+        text += f" ({COMMISSIONING_LED_PAYLOADS[data.lower()]})"
+    elif unmapped:
         text += f" (+ UNMAPPED LED bits 0x{unmapped:06X})"
     return text
 

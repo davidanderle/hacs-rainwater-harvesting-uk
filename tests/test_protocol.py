@@ -367,24 +367,25 @@ def test_state_15_is_commissioning_drain():
     assert data.mode_name == STATE_NAMES[15] == "commissioning_drain"
 
 
-def test_commissioning_led_frames_decode_filling_bits_and_flag_the_rest():
-    """Real frames from a commissioning run.
-
-    The low byte's 0x01 / 0x02 are the inferred rain/mains "filling"
-    lights; the high byte's 0x40 / 0x80 are still unmapped and must
-    keep being reported rather than silently read as "off".
-    """
+def test_commissioning_led_frames_are_recognised():
+    """Real frames from every commissioning run: the lights decode, no warning."""
     expected = {
-        "1053c00068": (frozenset(), 0xC00000),  # drain phase: only unmapped bits
-        "105340013e": (frozenset({"rain_filling"}), 0x400000),
-        "105340023d": (frozenset({"mains_filling"}), 0x400000),
+        "1053c00068": frozenset(),
+        "105340013e": frozenset({"rain_filling"}),
+        "105340023d": frozenset({"mains_filling"}),
     }
-    for raw, (flags, unmapped) in expected.items():
-        decoder = BusFrameDecoder()
-        data = RainDirectorData()
-        assert checksum_ok(raw), raw
-        data, notices = _feed(decoder, data, "<" + raw)
+    for raw, flags in expected.items():
+        data, notices = _feed(BusFrameDecoder(), RainDirectorData(), "<" + raw)
         assert data.led_flags == flags, raw
+        assert data.unknown_message_count == 0, raw
+        assert notices == [], raw
+
+
+def test_other_uses_of_the_unnamed_led_bits_are_still_flagged():
+    expected = {"8000": 0x800000, "4000": 0x400000, "c001": 0xC00000, "4101": 0x400000}
+    for payload, unmapped in expected.items():
+        raw = _frame("1053" + payload)
+        data, notices = _feed(BusFrameDecoder(), RainDirectorData(), "<" + raw)
         assert data.unknown_message_count == 1, raw
         assert data.last_unknown_message == "<" + raw
         assert len(notices) == 1 and f"0x{unmapped:06X}" in notices[0], raw

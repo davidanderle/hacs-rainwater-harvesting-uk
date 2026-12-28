@@ -94,7 +94,7 @@ def test_every_kind_of_unknown_message_gets_context():
     lead = "<20123d"
     unknown_json = '{"somethingnew":{"x":"1"}}'
     unknown_text = "Something the unit has never said"
-    unmapped_led = "<1053c00068"  # real frame: unmapped high-byte bits
+    unmapped_led = frame("1053" + "8000")  # unnamed bit outside the known frames
     for line, expect in (
         (unknown_json, "Unknown JSON message shape"),
         (unknown_text, "Unknown text message"),

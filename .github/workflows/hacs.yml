@@ -15,5 +15,3 @@ jobs:
         uses: hacs/action@main
         with:
           category: integration
-          # Remove once the GitHub repository has topics set.
-          ignore: topics
